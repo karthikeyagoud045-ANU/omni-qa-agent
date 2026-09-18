@@ -9,3 +9,4 @@ reports.json
 playwright/.cache
 .DS_Store
 opencode.json.bak
+backend/screenshots/*.png

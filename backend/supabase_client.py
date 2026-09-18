@@ -84,24 +84,30 @@ def save_report(session_id: str, report: dict):
     _save_local(reports)
 
 def get_reports():
+    # ponytail: merge Supabase + local, dedupe by id, newest first
+    merged = {}
+    def _put(r):
+        key = r.get("id") or r.get("session_id") or ""
+        if key and key not in merged:
+            merged[key] = r
+        elif not key:
+            merged[f"local-{len(merged)}"] = r
     sb = get_supabase()
     if sb:
         try:
             res = sb.table("bug_reports").select("*").order("created_at",desc=True).limit(50).execute()
-            data = res.data or []
-            # normalize: ensure history fields with defaults, sorted newest-first
-            for r in data:
+            for r in res.data or []:
+                # normalize: ensure history fields with defaults, sorted newest-first
                 r.setdefault("mode", r.get("mode") or "bug_hunter")
                 r.setdefault("url", r.get("url") or "")
                 r.setdefault("bug_description", r.get("bug_description") or "")
                 r.setdefault("screenshot_url", r.get("screenshot_url") or r.get("screenshot_b64") or "")
                 r.setdefault("steps", r.get("steps") or [])
-            return data
-        except:
-            pass
-    data = _load_local()
-    # normalize local file too + fix legacy epoch floats
-    for r in data:
+                _put(r)
+        except Exception as e:
+            print(f"supabase reports fail, using local: {e}")
+    for r in _load_local():
+        # normalize local file too + fix legacy epoch floats
         r.setdefault("id", r.get("id") or r.get("session_id") or "")
         r.setdefault("mode", r.get("mode") or "bug_hunter")
         r.setdefault("verdict", r.get("verdict") or r.get("status") or "CLEAN")
@@ -116,6 +122,8 @@ def get_reports():
         r.setdefault("steps", r.get("steps") or [])
         r.setdefault("warnings", r.get("warnings") or [])
         r.setdefault("dismissed", r.get("dismissed") or False)
+        _put(r)
+    data = list(merged.values())
     # newest first — parse ISO
     def _key(x):
         try: return datetime.fromisoformat(x.get("created_at").replace("Z","+00:00"))

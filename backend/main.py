@@ -49,16 +49,16 @@ async def health():
 
 @app.get("/api/ai-status")
 async def ai_status():
-    from featherless_client import get_ai_status, verify_connection
+    from llm_client import get_ai_status, verify_connection, get_provider
     s = get_ai_status()
     if not s.get("checked"):
         s = await verify_connection()
-    return {"live": s.get("live", False), "model": s.get("model"), "checked": s.get("checked", False)}
+    return {"live": s.get("live", False), "model": s.get("model"), "checked": s.get("checked", False), "provider": get_provider() if s.get("live") else "Auto-pilot"}
 
 @app.on_event("startup")
 async def startup_ai_check():
     try:
-        from featherless_client import verify_connection
+        from llm_client import verify_connection
         await verify_connection()
     except Exception as e:
         print(f"startup AI check failed: {e}")
@@ -92,7 +92,7 @@ async def start_mission(req: MissionReq, request: Request):
     async def runner():
         # reset deterministic mock counter per mission
         try:
-            from featherless_client import reset_mock
+            from llm_client import reset_mock
             reset_mock()
         except: pass
         def is_cancelled(): return cancel_flags.get(mission_id, False)

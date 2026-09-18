@@ -14,7 +14,7 @@ function Logo({ size=28 }){
 }
 function sanitize(t){
   if(!t) return t
-  return t.replace(/Mock:/g,'Auto-pilot:').replace(/Mock/g,'Auto-pilot')
+  return t.replace(/Mock:/g,'Auto-pilot:').replace(/Mock/g,'Auto-pilot').replace(/Page\.goto:/g,'Navigation:').replace(/Call log:/g,'Browser log:')
 }
 function fmtTime(v){
   if(!v) return 'just now'
@@ -176,7 +176,7 @@ function ReportView({ r, onBack, onRerun, onDismiss, githubRepo }){
       {r.warnings?.length>0 && <div className="mt-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2.5">{r.warnings.length} third-party warnings ignored: {r.warnings.slice(0,2).join(' | ').slice(0,160)}</div>}
       {(r.screenshot_b64||r.screenshot_url) && (
         <div className="mt-6 border border-neutral-200 rounded-lg overflow-hidden bg-white cursor-pointer" onClick={()=>setLightbox(true)}>
-          <img src={r.screenshot_b64||r.screenshot_url} alt="evidence" className="w-full" />
+          <img src={r.screenshot_b64||r.screenshot_url} alt="evidence" className="w-full" onError={e=>{e.currentTarget.style.display='none'}} />
         </div>
       )}
       {lightbox && <div onClick={()=>setLightbox(false)} className="fixed inset-0 bg-black/70 flex items-center justify-center p-6 z-50"><img src={r.screenshot_b64||r.screenshot_url} alt="evidence" className="max-w-[90vw] max-h-[90vh] rounded-lg" onClick={e=>e.stopPropagation()} /><button onClick={()=>setLightbox(false)} className="absolute top-4 right-4 bg-white rounded-full w-8 h-8 flex items-center justify-center">✕</button></div>}
@@ -384,7 +384,7 @@ export default function App(){
           <div className="flex items-center gap-2.5"><Logo size={26} /><span className="font-medium tracking-tight">OmniQA</span><span className="text-xs text-neutral-500 hidden sm:inline">Autonomous Web QA</span></div>
           <div className="ml-auto flex items-center gap-3">
             <span className="inline-flex items-center gap-1.5 text-xs text-neutral-600">
-              <span className={`w-1.5 h-1.5 rounded-full ${aiStatus.live?'bg-emerald-600':'bg-neutral-300'}`} />{aiStatus.live?'AI live':'Auto-pilot'}
+              <span className={`w-1.5 h-1.5 rounded-full ${aiStatus.live?'bg-emerald-600':'bg-neutral-300'}`} />{aiStatus.live?(aiStatus.provider||'AI live'):'Auto-pilot'}
             </span>
           </div>
         </div>
@@ -424,7 +424,7 @@ export default function App(){
             {running && selected && (
               <button onClick={()=>setSelectedId(null)} className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-neutral-900 text-white px-4 py-2 rounded-full text-xs shadow-lg flex items-center gap-2">Audit running — View live</button>
             )}
-            <div className="text-xs text-neutral-400 text-center pt-2">No Docker · No LangChain · Featherless only</div>
+            <div className="text-xs text-neutral-400 text-center pt-2">No Docker · No LangChain · OpenRouter GLM</div>
           </div>
         )}
       </div>

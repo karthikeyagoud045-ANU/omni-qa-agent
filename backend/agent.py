@@ -4,7 +4,7 @@ import re
 from urllib.parse import urlparse
 from typing import Callable, Dict, List, Tuple
 from sensors import get_interactive_elements, resolve_and_act, create_console_buffer, attach_console_listeners, get_console_snapshot
-from featherless_client import get_next_action, get_ai_status
+from llm_client import get_next_action, get_ai_status
 
 def _classify_errors(console_text: str, target_host: str) -> Tuple[List[str], List[str]]:
     """Split into bug_signals vs warnings per Task1.

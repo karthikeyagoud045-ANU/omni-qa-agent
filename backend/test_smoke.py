@@ -10,11 +10,11 @@ def test_sensors():
 
 def test_featherless_mock():
     import asyncio, os
-    os.environ["FEATHERLESS_API_KEY"] = "mock_key"
-    from featherless_client import get_next_action
+    os.environ.pop("OPENROUTER_KEYS", None)
+    from llm_client import get_next_action
     r = asyncio.run(get_next_action('[1] BUTTON: "Login" (id: #login)', "[no console errors]", "test"))
     assert r["action"] in ("click","type","finish")
-    print("featherless mock ok", r)
+    print("llm mock ok", r)
 
 def test_health():
     from fastapi.testclient import TestClient
