@@ -177,7 +177,7 @@ async def run_mission(url: str, bug_description: str, log_cb: Callable, max_step
                 break
 
             # Guardrail check before action
-            current_url = await page.url if page else url
+            current_url = page.url if page else url
             proposal = ActionProposal(
                 action=action,
                 target_id=target_id,
