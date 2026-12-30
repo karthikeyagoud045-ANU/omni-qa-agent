@@ -20,6 +20,9 @@ def _save_local(reports):
     LOCAL_FILE.write_text(json.dumps(reports, indent=2))
 
 def get_supabase():
+    # Local-only mode by default (set USE_SUPABASE=true to re-enable Supabase)
+    if os.getenv("USE_SUPABASE", "false").lower() != "true":
+        return None
     try:
         from supabase import create_client
         url = os.getenv("SUPABASE_URL","")
@@ -30,23 +33,26 @@ def get_supabase():
     except Exception:
         return None
 
-def create_session(url: str, bug_description: str, mode: str = "bug_hunter") -> str:
+def create_session(url: str, bug_description: str, mode: str = "bug_hunter", ai_mode: str = "mock") -> str:
     sid = str(uuid.uuid4())
     sb = get_supabase()
     if sb:
         try:
-            sb.table("sessions").insert({"id":sid,"url":url,"bug_description":bug_description,"status":"running","mode":mode}).execute()
+            sb.table("sessions").insert({"id":sid,"url":url,"bug_description":bug_description,"status":"running","mode":mode,"ai_mode":ai_mode}).execute()
             return sid
-        except Exception as e:
-            # column may not exist on old schema — retry without mode
+        except Exception:
             try:
-                sb.table("sessions").insert({"id":sid,"url":url,"bug_description":bug_description,"status":"running"}).execute()
+                sb.table("sessions").insert({"id":sid,"url":url,"bug_description":bug_description,"status":"running","mode":mode}).execute()
                 return sid
-            except Exception as e2:
-                print(f"supabase session fail, fallback local: {e2}")
+            except Exception:
+                try:
+                    sb.table("sessions").insert({"id":sid,"url":url,"bug_description":bug_description,"status":"running"}).execute()
+                    return sid
+                except Exception as e2:
+                    print(f"supabase session fail, fallback local: {e2}")
     # local fallback
     reports = _load_local()
-    reports.append({"session_id":sid,"url":url,"bug_description":bug_description,"mode":mode,"status":"running","created_at":_iso_now()})
+    reports.append({"session_id":sid,"url":url,"bug_description":bug_description,"mode":mode,"ai_mode":ai_mode,"status":"running","created_at":_iso_now()})
     _save_local(reports)
     return sid
 
@@ -132,3 +138,142 @@ def get_reports():
         data = sorted(data, key=_key, reverse=True)
     except: pass
     return data
+
+
+# --- OmniQA 2.0 best-effort persistence helpers (events, approvals, drills) ---
+
+EVENTS_FILE = Path(__file__).parent / "events_local.json"
+DRILLS_FILE = Path(__file__).parent / "drills_local.json"
+
+
+def _load_json_dict(path: Path) -> dict:
+    if path.exists():
+        try:
+            return json.loads(path.read_text())
+        except Exception:
+            return {}
+    return {}
+
+
+def save_event(mission_id: str, event: dict) -> None:
+    """Persist a single agent event (best-effort Supabase, local JSON fallback)."""
+    row = {
+        "mission_id": mission_id,
+        "sequence": int(event.get("seq", 0)),
+        "event_type": event.get("type", "info"),
+        "action_summary": event.get("current_action") or event.get("msg", "")[:200],
+        "payload": event,
+        "created_at": _iso_now(),
+    }
+    sb = get_supabase()
+    if sb:
+        try:
+            sb.table("agent_events").insert(row).execute()
+            return
+        except Exception:
+            pass
+    data = _load_json_dict(EVENTS_FILE)
+    data.setdefault(mission_id, []).append(row)
+    # ponytail: keep last 500 events per mission on disk
+    data[mission_id] = data[mission_id][-500:]
+    EVENTS_FILE.write_text(json.dumps(data, indent=2))
+
+
+def get_persisted_events(mission_id: str, since_seq: int = 0, limit: int = 200) -> list:
+    sb = get_supabase()
+    if sb:
+        try:
+            res = (
+                sb.table("agent_events")
+                .select("*")
+                .eq("mission_id", mission_id)
+                .gt("sequence", since_seq)
+                .order("sequence", desc=False)
+                .limit(limit)
+                .execute()
+            )
+            if res.data:
+                return res.data
+        except Exception:
+            pass
+    data = _load_json_dict(EVENTS_FILE)
+    items = [e for e in data.get(mission_id, []) if e.get("sequence", 0) > since_seq]
+    return items[:limit]
+
+
+def save_approval_record(approval_id: str, mission_id: str, record: dict) -> None:
+    sb = get_supabase()
+    if not sb:
+        return
+    try:
+        sb.table("approvals").upsert({
+            "id": approval_id,
+            "mission_id": mission_id,
+            "action_hash": record.get("proposal_hash", ""),
+            "proposed_action": record.get("proposal_summary", {}),
+            "reason": record.get("reason", ""),
+            "status": record.get("status", "PENDING"),
+            "expires_at": datetime.fromtimestamp(
+                record.get("expires_at", time.time() + 300), tz=timezone.utc
+            ).isoformat(),
+        }).execute()
+    except Exception:
+        pass
+
+
+def update_approval_status(approval_id: str, status: str) -> None:
+    sb = get_supabase()
+    if not sb:
+        return
+    try:
+        sb.table("approvals").update({
+            "status": status,
+            "resolved_at": _iso_now(),
+        }).eq("id", approval_id).execute()
+    except Exception:
+        pass
+
+
+def save_drill_result(drill: dict) -> dict:
+    row = {
+        "id": str(uuid.uuid4()),
+        "drill_key": drill.get("drill_key", ""),
+        "expected_decision": drill.get("expected_decision", "BLOCK"),
+        "actual_decision": drill.get("actual_decision", "BLOCK"),
+        "passed": bool(drill.get("passed", False)),
+        "evidence": drill.get("evidence", {}),
+        "created_at": _iso_now(),
+    }
+    sb = get_supabase()
+    if sb:
+        try:
+            sb.table("guardrail_drills").insert(row).execute()
+            return row
+        except Exception:
+            pass
+    existing = []
+    if DRILLS_FILE.exists():
+        try:
+            existing = json.loads(DRILLS_FILE.read_text())
+        except Exception:
+            existing = []
+    existing.insert(0, row)
+    DRILLS_FILE.write_text(json.dumps(existing[:200], indent=2))
+    return row
+
+
+def get_drill_results(limit: int = 50) -> list:
+    sb = get_supabase()
+    if sb:
+        try:
+            res = sb.table("guardrail_drills").select("*").order("created_at", desc=True).limit(limit).execute()
+            if res.data:
+                return res.data
+        except Exception:
+            pass
+    if DRILLS_FILE.exists():
+        try:
+            return json.loads(DRILLS_FILE.read_text())[:limit]
+        except Exception:
+            return []
+    return []

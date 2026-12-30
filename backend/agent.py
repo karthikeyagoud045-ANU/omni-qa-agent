@@ -7,6 +7,7 @@ from typing import Callable, Dict, List, Tuple, Optional
 from sensors import get_interactive_elements, resolve_and_act, create_console_buffer, attach_console_listeners, get_console_snapshot
 from llm_client import get_next_action, get_ai_status
 from guardrail import GuardrailEngine, ActionProposal, GuardrailDecision, get_guardian
+from streaming import CDPScreencastController, update_state
 
 def _classify_errors(console_text: str, target_host: str) -> Tuple[List[str], List[str]]:
     """Split into bug_signals vs warnings per Task1.
@@ -85,20 +86,35 @@ async def run_mission(url: str, bug_description: str, log_cb: Callable, max_step
         context = await browser.new_context()
         page = await context.new_page()
         attach_console_listeners(page, buf)
+        screencast = CDPScreencastController(mission_id) if mission_id else None
+        if mission_id:
+            update_state(mission_id, status="running", connected=True, url=url, step=0, current_action="navigating")
+        if screencast:
+            await screencast.start(page)
 
         try:
-            await log_cb({"type":"info","msg":f"Navigating to {url}"})
+            await log_cb({"type":"info","msg":f"Navigating to {url}","current_action":"navigating"})
             await page.goto(url, wait_until="domcontentloaded", timeout=45000)
             await page.wait_for_timeout(1000)
+            if screencast:
+                await screencast.capture_checkpoint(page)
         except Exception as e:
             await log_cb({"type":"info","msg":f"WARN goto timeout/err: {e} — analyzing whatever DOM loaded"})
             # only FAIL if DOM truly empty
             try:
                 probe = await page.content()
                 if not probe or len(probe.strip()) < 100:
+                    if screencast:
+                        await screencast.stop()
+                    if mission_id:
+                        update_state(mission_id, status="error", verdict="FAILED", current_action="failed")
                     await browser.close()
                     return {"verdict":"FAILED","summary":f"Could not load {url}: {e}","steps":steps,"console_errors":get_console_snapshot(buf),"screenshot_url":None,"screenshot_b64":None}
             except:
+                if screencast:
+                    await screencast.stop()
+                if mission_id:
+                    update_state(mission_id, status="error", verdict="FAILED", current_action="failed")
                 await browser.close()
                 return {"verdict":"FAILED","summary":f"Could not load {url}: {e}","steps":steps,"console_errors":get_console_snapshot(buf),"screenshot_url":None,"screenshot_b64":None}
 
@@ -109,7 +125,9 @@ async def run_mission(url: str, bug_description: str, log_cb: Callable, max_step
                 summary=f"Stopped by user after {len(steps)} steps"
                 break
             # OBSERVE
-            await log_cb({"type":"observe","msg":f"Step {step}: OBSERVING"})
+            if mission_id:
+                update_state(mission_id, step=step, url=page.url, current_action=f"step {step}: observing")
+            await log_cb({"type":"observe","msg":f"Step {step}: OBSERVING","current_action":f"step {step}: observing"})
             try:
                 dom_text, id_map = await get_interactive_elements(page)
             except Exception as e:
@@ -120,14 +138,18 @@ async def run_mission(url: str, bug_description: str, log_cb: Callable, max_step
                 await log_cb({"type":"error","msg":console[:600]})
 
             # THINK
-            await log_cb({"type":"think","msg":"THINKING..."})
+            if mission_id:
+                update_state(mission_id, current_action=f"step {step}: thinking")
+            await log_cb({"type":"think","msg":"THINKING...","current_action":f"step {step}: thinking"})
             decision = await get_next_action(dom_text, console, bug_description)
             thought = decision.get("thought","")
             action = decision.get("action","finish")
             target_id = decision.get("target_id",0)
             value = decision.get("value","")
+            if mission_id:
+                update_state(mission_id, current_action=f"step {step}: {action} target={target_id}")
             await log_cb({"type":"thought","msg":thought})
-            await log_cb({"type":"action","msg":f"ACTION: {action} target={target_id} value={value!r}"})
+            await log_cb({"type":"action","msg":f"ACTION: {action} target={target_id} value={value!r}","current_action":f"step {step}: {action} target={target_id}"})
             steps.append({"step":step,"thought":thought,"action":action,"target_id":target_id,"value":value,"dom":dom_text[:500],"console":console[:500]})
 
             if action == "finish":
@@ -243,15 +265,17 @@ async def run_mission(url: str, bug_description: str, log_cb: Callable, max_step
                         approval_result = "approved"
                         break
 
-                    # Check if rejected or expired
+                    # Check if rejected or expired in guardian store
+                    store_entry = guardian._approval_store.get(approval_id, {})
+                    if store_entry.get("status") == "REJECTED":
+                        approval_result = "rejected"
+                        break
                     for ap in _pending_approvals:
                         if ap["approval_id"] == approval_id:
-                            if ap.get("status") == "REJECTED":
-                                approval_result = "rejected"
-                                break
                             if time.time() > ap.get("expires_at", 0):
                                 approval_result = "expired"
-                                guardian._approval_store[approval_id]["status"] = "EXPIRED"
+                                if approval_id in guardian._approval_store:
+                                    guardian._approval_store[approval_id]["status"] = "EXPIRED"
                                 break
                     if approval_result:
                         break
@@ -286,7 +310,11 @@ async def run_mission(url: str, bug_description: str, log_cb: Callable, max_step
 
             # Execute action (allowed or approved)
             result = await resolve_and_act(page, target_id, action, value)
-            await log_cb({"type":"act_result","msg":result})
+            if screencast:
+                await screencast.capture_checkpoint(page)
+            if mission_id:
+                update_state(mission_id, url=page.url, current_action=f"step {step}: done {action}")
+            await log_cb({"type":"act_result","msg":result,"current_action":f"step {step}: done {action}"})
             # EVALUATE — longer to keep demo visibly alive 10+ sec in fallback
             await page.wait_for_timeout(1500)
             if is_cancelled():
@@ -392,6 +420,12 @@ async def run_mission(url: str, bug_description: str, log_cb: Callable, max_step
         except Exception:
             pass
 
+        if screencast:
+            await screencast.capture_checkpoint(page)
+            await screencast.stop()
+        if mission_id:
+            final_status = "stopped" if verdict == "STOPPED" else ("error" if verdict == "FAILED" else "completed")
+            update_state(mission_id, status=final_status, verdict=verdict, connected=False, current_action=final_status)
         await browser.close()
 
     return {
