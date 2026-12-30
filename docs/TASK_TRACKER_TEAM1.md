@@ -54,28 +54,28 @@ Complete the backend infrastructure, security layer, guardrail engine, and API e
 ## ⏭️ IN PROGRESS - Team 1 Tasks
 
 ### PHASE 4: Live Browser Frame Streaming (Backend Portion)
-- [ ] Chrome DevTools Protocol screencasting endpoint creation
-- [ ] MJPEG StreamingResponse alternative implementation
-- [ ] WebSocket frame streaming endpoint
-- [ ] Fallback checkpoint-based screenshot streaming
-- [ ] Browser connection state endpoint
-- [ ] Current action indicator in logs
-- [ ] SSE stream integrity verification
+- [x] Chrome DevTools Protocol screencasting endpoint creation (`backend/streaming.py` + `CDPScreencastController`)
+- [x] MJPEG StreamingResponse alternative implementation (`/api/stream/mjpeg/{mission_id}`)
+- [x] WebSocket frame streaming endpoint (`/api/stream/ws/{mission_id}`)
+- [x] Fallback checkpoint-based screenshot streaming
+- [x] Browser connection state endpoint (`/api/browser/{mission_id}/state`)
+- [x] Current action indicator in logs
+- [x] SSE stream integrity verification (monotonic `seq` on events)
 
 ### PHASE 8: Database Schema Updates (Backend Portion)
-- [ ] Missions table enhancement (add status, mode, ai_mode columns)
-- [ ] Agent events table schema (sequence, event_type, action_summary, payload)
-- [ ] Approvals table schema (action_hash, proposed_action, status, expires_at)
-- [ ] Guardrail drills table schema (drill_key, expected_decision, actual_decision, passed)
-- [ ] Supabase migrations files
-- [ ] Row Level Security policies
+- [x] Missions table enhancement (add status, mode, ai_mode columns)
+- [x] Agent events table schema (sequence, event_type, action_summary, payload)
+- [x] Approvals table schema (action_hash, proposed_action, status, expires_at)
+- [x] Guardrail drills table schema (drill_key, expected_decision, actual_decision, passed)
+- [x] Supabase migrations files (`supabase/migrations/001_omniqa_v2.sql`)
+- [x] Row Level Security policies
 
 ### PHASE 9: Additional API Endpoints
-- [ ] Browser frame streaming endpoint (`/api/stream/frame/{mission_id}`)
-- [ ] Current mission state endpoint (`/api/mission/{mission_id}/state`)
-- [ ] Mission event history endpoint
-- [ ] Pydantic models for all new endpoints
-- [ ] API documentation (OpenAPI schema)
+- [x] Browser frame streaming endpoint (`/api/stream/frame/{mission_id}` + `/api/frame/{mission_id}/0`)
+- [x] Current mission state endpoint (`/api/mission/{mission_id}/state`)
+- [x] Mission event history endpoint (`/api/mission/{mission_id}/events`)
+- [x] Pydantic models for all new endpoints
+- [x] API documentation (OpenAPI schema)
 
 ---
 
