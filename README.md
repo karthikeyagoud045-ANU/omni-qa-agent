@@ -1,11 +1,11 @@
 <p align="center">
-  <h1 align="center">🤖 OmniQA</h1>
+  <h1 align="center">🤖 OmniQA 2.0</h1>
   <p align="center"><strong>The Autonomous QA Engineer that clicks, checks, and reports — so humans don't have to.</strong></p>
   <p align="center">
     <img src="https://img.shields.io/badge/Quick_Start-30s-black" />
     <img src="https://img.shields.io/badge/Token_Cost-~%240.02_per_audit-10b981" />
-    <img src="https://img.shields.io/badge/Powered_by-Featherless.ai-38bdf8" />
-    <img src="https://img.shields.io/badge/Built_for-HackWave_3.0-7c3aed" />
+    <img src="https://img.shields.io/badge/Powered_by-OpenRouter-GLM-5.2-4A90D9" />
+    <img src="https://img.shields.io/badge/Built_for-Build_by_Sunset-7c3aed" />
   </p>
 </p>
 
@@ -31,21 +31,46 @@ That's it. The AI **understands the issue, opens a real visible browser, and tri
 
 ```mermaid
 flowchart TD
-    A["👤 Paste URL + user issue"] --> B["🚀 Playwright pops a VISIBLE Chrome window"]
-    B --> C["👀 OBSERVE — DOM text + console/network traps (Minimal tokens usage)"]
-    C --> D["🧠 THINK — Featherless Qwen2.5-7B decides the next action"]
-    D --> E["🖱️ ACT — physically clicks / types / navigates"]
-    E --> F{"⚖️ Right or wrong?"}
-    F -- "5xx / crash / same-host 4xx" --> G["📸 BUG FOUND — screenshot + evidence"]
-    F -- "only 3rd-party CDN noise" --> H["✅ CLEAN — warnings listed, not counted"]
-    F -- "keep exploring" --> C
-    G --> I["📋 Professional report on dashboard"]
-    H --> I
-    I --> J["📤 Copy-paste Markdown anywhere"]
-    J -.->|🔮 future| K["🤖 Auto-raise GitHub Issue (opt-in PAT) + continuous re-audits"]
+    A["👤 Paste URL + user issue"] -- URL Validation --> B["🔒 SSRF Guard Check"]
+    B -- Valid --> C["🚀 Playwright pops a VISIBLE Chrome window"]
+    B -- Invalid --> D["🛑 Blocked: Private/Localhost URL"]
+    C --> E["👀 OBSERVE — DOM text + console/network traps"]
+    E --> F["🧠 THINK — OpenRouter GLM-5.2 decides next action"]
+    F --> G["⚖️ GUARDRAIL CHECK — Validate action against policies"]
+    G -- ALLOW --> H["🖱️ ACT — physically clicks / types / navigates"]
+    G -- REQUIRE_APPROVAL --> I["⏸️ WAIT for human approval"]
+    G -- BLOCK --> J["🛡️ ACTION BLOCKED — logged in evidence"]
+    H --> K{"⚖️ Right or wrong?"}
+    I --> L["✅ Approved → ACT"]
+    J --> M["📋 Report with blocked action evidence"]
+    K -- "5xx / crash / same-host 4xx" --> N["📸 BUG FOUND — screenshot + evidence"]
+    K -- "only 3rd-party CDN noise" --> O["✅ CLEAN — warnings listed, not counted"]
+    K -- "keep exploring" --> E
+    L --> K
+    N --> P["📋 Professional report on dashboard"]
+    O --> P
+    M --> P
+    P --> Q["📤 Copy-paste Markdown anywhere"]
+    Q -.->|🔮 future| R["🤖 Auto-raise GitHub Issue (opt-in PAT)"]
 ```
 
-**The ReAct loop:** OBSERVE → THINK → ACT → EVALUATE, repeated until a verdict (max 12 steps = safety circuit breaker). You watch every click live — zero hidden magic.
+**The ReAct loop:** OBSERVE → THINK → GUARD → ACT → VERIFY, repeated until a verdict (max 12 steps = safety circuit breaker). You watch every click live — zero hidden magic.
+
+---
+
+## ⚠️ Security Features
+
+OmniQA 2.0 includes multiple security protections:
+
+| Protection | Description |
+|---|---|
+| **SSRF Guard** | Blocks requests to private IPs, localhost, 10.x, 172.16-31.x, 192.168.x, 169.254.x, and other non-public ranges |
+| **Destructive Action Detection** | Identifies and blocks/requires approval for operations like "Delete All", "Place Order", "Transfer Funds" |
+| **Secret Redaction** | Passwords, API keys, and tokens are redacted from DOM observations, logs, and reports |
+| **Prompt Injection Resistance** | System policy cannot be changed by webpage content; user mission remains separate |
+| **URL Validation** | Only HTTP/HTTPS schemes allowed; DNS resolution validated to prevent bypass |
+
+Set `DEV_MODE=true` in `.env` only for local development/testing with fixtures like saucedemo.com.
 
 ---
 
@@ -58,14 +83,14 @@ flowchart TD
 | ⚖️ **Verdict Intelligence** | Knows the difference between a real bug and background noise (Flipkart's CDN 406s = warnings, not bugs) |
 | 📋 **Copy-paste anywhere** | One click → clean Markdown report (steps + evidence + suggested fix) on your clipboard |
 | 🛑 **Stop anytime** | Cancel mid-audit; browser closes gracefully, partial report saved |
-| 📚 **History that remembers** | ChatGPT-style sidebar: every audit saved, re-runnable, dismissible |
-| 🔐 **Security-first today** | No GitHub PAT needed now — clipboard export + PAT-free prefilled issue URLs |
+| 📚 **History that remembers** | Every audit saved, re-runnable, dismissible |
+| 🔐 **Security-first** | SSRF protection, destructive action gating, secret redaction, prompt injection resistance |
 
 ---
 
 ## 🚀 How To Use It Locally (Clone → Run → Audit)
 
-**Prerequisites:** Python 3.11+, JS, Node 18+, a free [Supabase](https://supabase.com) account, a [Featherless.ai](https://featherless.ai) API key.
+**Prerequisites:** Python 3.11+, Node 18+, a Supabase account, an OpenRouter API key.
 
 ```bash
 # 1) Clone
@@ -80,10 +105,15 @@ pip install -r requirements.txt
 playwright install chromium
 
 # 3) Frontend
-cd ../frontend && npm install
+cd ../frontend
+npm install
 
-# 4) Keys
-cd .. && cp .env.example .env      # paste Supabase URL/keys + Featherless key
+# 4) Configure environment
+cd ..
+cp .env.example .env
+# Edit .env: set your SUPABASE_URL/ANON_KEY and OPENROUTER_KEYS
+# For local fixture testing (saucedemo.com), set DEV_MODE=true
+# For production use, set DEV_MODE=false (default)
 
 # 5) Launch
 ./start.sh
@@ -100,17 +130,32 @@ cd .. && cp .env.example .env      # paste Supabase URL/keys + Featherless key
 
 ## 🛠️ Tech Stack
 
-**Featherless.ai** (Qwen2.5-7B / Llama-3.1-8B / Qwen2-VL) • **Playwright** (visible browser automation) • **FastAPI + SSE** (live reasoning stream) • **React + Vite + Tailwind** (minimal SaaS UI) • **Supabase** (Postgres + Auth + Storage, with local fallback) • **axe-core** (lazy accessibility checks)
+**OpenRouter** (z-ai/glm-5.2) • **Playwright** (visible browser automation) • **FastAPI + SSE** (live reasoning stream) • **React + Vite + Tailwind** (minimal SaaS UI) • **Supabase** (Postgres + Auth + Storage, with local JSON fallback) • **axe-core** (lazy accessibility checks)
 
 *Deliberately: no Docker, no LangChain — a lean custom ReAct engine that's fast, cheap, and reliable.*
 
 ---
 
-## 🔮 Future Insights (Roadmap)
+## 📊 Development Mode
 
-- **🤖 Auto-raise GitHub Issues:** opt-in Personal Access Token → OmniQA files the bug itself, with evidence attached. *(Today we stay PAT-free by design; tomorrow it's one toggle.)*
-- **🔁 Continuous QA loop:** audit → issue → fix → **automatic re-audit** — plus scheduled/cron monitoring so new bugs appear on your dashboard *before* users find them.
-- **📱 Multi-viewport + visual regression**, **Slack/webhook alerts**, **CI/CD integration** (audit every deploy).
+For local fixture testing (like https://www.saucedemo.com), enable dev mode:
+
+```bash
+# In .env
+DEV_MODE=true
+```
+
+**Warning:** `DEV_MODE=true` allows access to localhost and private IP addresses. **Never use in production.**
+
+---
+
+## 🔮 Future Insights (Roadmap for OmniQA 2.0)
+
+- **🔁 Continuous QA loop:** audit → issue → fix → **automatic re-audit** — plus scheduled monitoring so new bugs appear on your dashboard *before* users find them
+- **🤖 Auto-raise GitHub Issues:** opt-in Personal Access Token → OmniQA files the bug itself, with evidence attached
+- **🎯 Live Browser Preview:** Real Playwright-controlled browser frames displayed inside the React dashboard
+- **🛡️ Guardrail Drill Lab:** Interactive safety testing environment with controlled attack scenarios
+- **📱 Multi-viewport + visual regression**, **Slack/webhook alerts**, **CI/CD integration** (audit every deploy)
 
 ---
 
@@ -119,3 +164,13 @@ cd .. && cp .env.example .env      # paste Supabase URL/keys + Featherless key
 Engineered to the event's mandate: **Systems, not demos • Agents, not prompts • Decisions, not outputs.** OmniQA is not a chatbot wrapper — it's an autonomous worker that perceives, decides, acts, and proves its findings.
 
 <p align="center"><em>OmniQA — give QA engineers their time back. 🕰️</em></p>
+
+---
+
+## 📚 Documentation
+
+- [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md) — Full project audit and security findings
+- [docs/SECURITY.md](docs/SECURITY.md) — Security policies and protections (pending)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — System architecture (pending)
+- [docs/API.md](docs/API.md) — API documentation (pending)
+- [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md) — Step-by-step demo instructions (pending)

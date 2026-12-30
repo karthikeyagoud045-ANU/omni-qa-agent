@@ -1,14 +1,16 @@
 """FastAPI — SSE logs, mission lifecycle, trust boundary."""
-import asyncio, json, uuid, time
+import asyncio, json, uuid, time, os
 from pathlib import Path
 from typing import Dict, List
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, HttpUrl, field_validator
 from sse_starlette.sse import EventSourceResponse
 from supabase_client import create_session, save_report, get_reports
 from agent import run_mission
+from security import validate_url, set_dev_mode
+from guardrail import get_guardian
 
 app = FastAPI(title="Omni-QA Agent", version="1.0")
 
@@ -25,6 +27,9 @@ app.add_middleware(
 log_queues: Dict[str, asyncio.Queue] = {}
 reports_store: Dict[str, dict] = {}
 cancel_flags: Dict[str, bool] = {}
+# Approval state per mission
+pending_approvals: Dict[str, List[Dict]] = {}  # mission_id -> list of approvals
+approved_actions: Dict[str, set] = {}  # mission_id -> set of approved hashes
 # ponytail: in-memory rate limiter, Redis if multi-instance
 _rate: Dict[str, list] = {}
 def _allow(ip: str, limit=10, window=60) -> bool:
@@ -62,6 +67,11 @@ async def startup_ai_check():
         await verify_connection()
     except Exception as e:
         print(f"startup AI check failed: {e}")
+    # Enable dev mode for local testing (saucedemo, etc.)
+    dev_mode = os.getenv("DEV_MODE", "false").lower() == "true"
+    set_dev_mode(dev_mode)
+    if dev_mode:
+        print("DEV MODE: Local host access enabled for testing")
 
 @app.get("/api/reports")
 async def list_reports():
@@ -72,11 +82,10 @@ async def start_mission(req: MissionReq, request: Request):
     ip = request.client.host if request.client else "127.0.0.1"
     if not _allow(ip):
         raise HTTPException(429, "Rate limited: 10 missions/min")
-    # Validate URL — SSRF guard: block private IPs (ponytail: simple prefix block)
-    if req.url.startswith(("http://localhost","http://127.","http://192.168.","http://10.")) and "saucedemo" not in req.url:
-        pass
-    if not req.url.startswith("http"):
-        raise HTTPException(400, "URL must start with http(s)")
+    # Validate URL — SSRF guard: block private IPs, validate hostname resolution
+    is_valid, error_msg = validate_url(req.url)
+    if not is_valid:
+        raise HTTPException(400, f"Invalid URL: {error_msg}")
 
     mode = req.mode if req.mode in ("bug_hunter","preflight","full_audit","quick_check") else "bug_hunter"
     # normalize new terminology to legacy values
@@ -96,7 +105,17 @@ async def start_mission(req: MissionReq, request: Request):
             reset_mock()
         except: pass
         def is_cancelled(): return cancel_flags.get(mission_id, False)
-        result = await run_mission(req.url, req.bug_description, log_cb, is_cancelled=is_cancelled)
+
+        # Create mission-specific guardian for approval isolation
+        from guardrail import GuardrailEngine
+        guardian = GuardrailEngine(dev_mode=os.getenv("DEV_MODE", "false").lower() == "true")
+
+        result = await run_mission(
+            req.url, req.bug_description, log_cb,
+            is_cancelled=is_cancelled,
+            guardian=guardian,
+            mission_id=mission_id
+        )
         result["mode"] = mode
         reports_store[mission_id] = result
         save_report(mission_id, result)
@@ -193,6 +212,48 @@ async def get_report(mission_id: str):
         if r.get("session_id")==mission_id or r.get("id")==mission_id:
             return r
     raise HTTPException(404, "report not found")
+
+# Approval Management Endpoints (Phase 3: Human-in-the-Loop)
+class ApprovalReq(BaseModel):
+    approval_id: str
+    decision: str  # "approve" or "reject"
+
+@app.get("/api/approvals/{mission_id}")
+async def get_approvals(mission_id: str):
+    """Get pending approvals for a mission."""
+    guardian = get_guardian()
+    pending = guardian.get_pending_approvals()
+    # Filter by mission
+    mission_approvals = [a for a in pending if a.get("mission_id") == mission_id]
+    return {"approvals": mission_approvals, "count": len(mission_approvals)}
+
+@app.post("/api/approval")
+async def approve_action(req: ApprovalReq):
+    """Approve or reject a pending action approval."""
+    guardian = get_guardian()
+
+    if req.decision == "approve":
+        result = guardian.approve(req.approval_id)
+        if result:
+            return {"ok": True, "status": "APPROVED", "approval_id": req.approval_id}
+        return {"ok": False, "error": "Approval not found or expired"}
+
+    elif req.decision == "reject":
+        result = guardian.reject(req.approval_id)
+        if result:
+            return {"ok": True, "status": "REJECTED", "approval_id": req.approval_id}
+        return {"ok": False, "error": "Approval not found or already processed"}
+
+    return {"ok": False, "error": "Invalid decision"}
+
+@app.get("/api/approval/{approval_id}/status")
+async def get_approval_status(approval_id: str):
+    """Get detailed status of a specific approval."""
+    guardian = get_guardian()
+    approval = guardian._approval_store.get(approval_id)
+    if not approval:
+        raise HTTPException(404, "Approval not found")
+    return {"approval_id": approval_id, **approval}
 
 # ponytail: one runnable check
 if __name__ == "__main__":

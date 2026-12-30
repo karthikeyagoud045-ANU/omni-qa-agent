@@ -1,10 +1,12 @@
 """Omni-QA Brain — ReAct loop: OBSERVE → THINK → ACT → EVALUATE."""
 import asyncio
 import re
+import time
 from urllib.parse import urlparse
-from typing import Callable, Dict, List, Tuple
+from typing import Callable, Dict, List, Tuple, Optional
 from sensors import get_interactive_elements, resolve_and_act, create_console_buffer, attach_console_listeners, get_console_snapshot
 from llm_client import get_next_action, get_ai_status
+from guardrail import GuardrailEngine, ActionProposal, GuardrailDecision, get_guardian
 
 def _classify_errors(console_text: str, target_host: str) -> Tuple[List[str], List[str]]:
     """Split into bug_signals vs warnings per Task1.
@@ -58,7 +60,7 @@ def _classify_errors(console_text: str, target_host: str) -> Tuple[List[str], Li
             warn.append(line)
     return bug, warn
 
-async def run_mission(url: str, bug_description: str, log_cb: Callable, max_steps: int = 12, is_cancelled: Callable[[], bool] = lambda: False) -> Dict:
+async def run_mission(url: str, bug_description: str, log_cb: Callable, max_steps: int = 12, is_cancelled: Callable[[], bool] = lambda: False, guardian: Optional[GuardrailEngine] = None, mission_id: str = "") -> Dict:
     from playwright.async_api import async_playwright
 
     buf = create_console_buffer()
@@ -71,6 +73,13 @@ async def run_mission(url: str, bug_description: str, log_cb: Callable, max_step
     # caches for verdict intelligence
     _warnings_cache: List[str] = []
     _bug_signals_cache: List[str] = []
+    # Approval queue for human-in-the-loop
+    _pending_approvals: List[Dict] = []
+
+    # Use provided guardian or get global instance
+    if guardian is None:
+        guardian = get_guardian()
+
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=headless, slow_mo=500)  # FLEX headless=False, HEADLESS=true for CI
         context = await browser.new_context()
@@ -160,12 +169,122 @@ async def run_mission(url: str, bug_description: str, log_cb: Callable, max_step
                 _bug_signals_cache = bug_signals
                 break
 
-            # ACT
+            # ACT — with guardrail evaluation
             if is_cancelled():
                 await log_cb({"type":"info","msg":"Audit stopped by user."})
                 verdict="STOPPED"
                 summary=f"Stopped by user after {len(steps)} steps"
                 break
+
+            # Guardrail check before action
+            current_url = await page.url if page else url
+            proposal = ActionProposal(
+                action=action,
+                target_id=target_id,
+                value=value,
+                url=current_url,
+                element_info={"target_id": target_id}
+            )
+
+            guardrail_result = guardian.evaluate(proposal, current_url)
+
+            if guardrail_result.decision == GuardrailDecision.BLOCK:
+                await log_cb({"type":"guardrail_block","msg":guardrail_result.reason})
+                steps.append({
+                    "step": step, "thought": f"BLOCKED: {guardrail_result.reason}",
+                    "action": "blocked", "target_id": target_id, "value": "",
+                    "guardrail": "BLOCK", "reason": guardrail_result.reason
+                })
+                # Continue to next step instead of failing
+                await page.wait_for_timeout(1500)
+                continue
+
+            if guardrail_result.decision == GuardrailDecision.REQUIRE_APPROVAL:
+                approval_id = guardian.create_approval_request(proposal, mission_id)
+                approval_info = {
+                    "mission_id": mission_id,
+                    "approval_id": approval_id,
+                    "proposal_hash": proposal.to_hash(),
+                    "action": action,
+                    "target_id": target_id,
+                    "value": value[:50] if value else "",
+                    "reason": guardrail_result.reason,
+                    "status": "PENDING",
+                    "created_at": time.time(),
+                    "expires_at": time.time() + 300
+                }
+                _pending_approvals.append(approval_info)
+
+                await log_cb({
+                    "type":"approval_pending",
+                    "msg":f"Action requires approval: {action} target={target_id} value={value!r}",
+                    "approval_id": approval_id,
+                    "reason": guardrail_result.reason
+                })
+                steps.append({
+                    "step": step, "thought": f"AWAITING APPROVAL: {guardrail_result.reason}",
+                    "action": "pending", "target_id": target_id, "value": "",
+                    "guardrail": "REQUIRE_APPROVAL", "approval_id": approval_id
+                })
+
+                # Wait for approval (up to 300s max with 5s polls)
+                approval_result = None
+                await log_cb({"type":"info","msg":"Waiting for human approval..."})
+                approval_wait_start = time.time()
+                while time.time() - approval_wait_start < 300:
+                    if is_cancelled():
+                        await log_cb({"type":"info","msg":"Audit stopped during approval wait."})
+                        verdict="STOPPED"
+                        summary=f"Stopped by user after {len(steps)} steps"
+                        break
+
+                    # Check if approved
+                    if guardian.is_approved(proposal, mission_id):
+                        approval_result = "approved"
+                        break
+
+                    # Check if rejected or expired
+                    for ap in _pending_approvals:
+                        if ap["approval_id"] == approval_id:
+                            if ap.get("status") == "REJECTED":
+                                approval_result = "rejected"
+                                break
+                            if time.time() > ap.get("expires_at", 0):
+                                approval_result = "expired"
+                                guardian._approval_store[approval_id]["status"] = "EXPIRED"
+                                break
+                    if approval_result:
+                        break
+
+                    await log_cb({"type":"approval_wait","msg":"Waiting for approval..."})
+                    await asyncio.sleep(5)
+
+                if is_cancelled():
+                    break
+
+                if approval_result == "rejected":
+                    await log_cb({"type":"guardrail_rejected","msg":"Action rejected by user"})
+                    _pending_approvals = [a for a in _pending_approvals if a["approval_id"] != approval_id]
+                    await page.wait_for_timeout(1500)
+                    continue
+
+                if approval_result == "expired":
+                    await log_cb({"type":"guardrail_expired","msg":"Approval timed out after 5 minutes"})
+                    _pending_approvals = [a for a in _pending_approvals if a["approval_id"] != approval_id]
+                    await page.wait_for_timeout(1500)
+                    continue
+
+                if approval_result == "approved":
+                    await log_cb({"type":"approval_granted","msg":"Approval granted, executing action"})
+                    _pending_approvals = [a for a in _pending_approvals if a["approval_id"] != approval_id]
+                    # Fall through to execute action
+                else:
+                    # Timeout - continue to next step
+                    await log_cb({"type":"info","msg":"Approval timeout, skipping action"})
+                    await page.wait_for_timeout(1500)
+                    continue
+
+            # Execute action (allowed or approved)
             result = await resolve_and_act(page, target_id, action, value)
             await log_cb({"type":"act_result","msg":result})
             # EVALUATE — longer to keep demo visibly alive 10+ sec in fallback
@@ -275,4 +394,21 @@ async def run_mission(url: str, bug_description: str, log_cb: Callable, max_step
 
         await browser.close()
 
-    return {"verdict":verdict,"summary":summary,"steps":steps,"console_errors":console_final,"url":url,"bug_description":bug_description,"screenshot_url":screenshot_url,"screenshot_b64":screenshot_b64,"warnings":_warnings_cache,"bug_signals":_bug_signals_cache,"perf":perf,"a11y_violations":a11y_violations,"a11y_details":a11y_details}
+    return {
+            "verdict": verdict,
+            "summary": summary,
+            "steps": steps,
+            "console_errors": console_final,
+            "url": url,
+            "bug_description": bug_description,
+            "screenshot_url": screenshot_url,
+            "screenshot_b64": screenshot_b64,
+            "warnings": _warnings_cache,
+            "bug_signals": _bug_signals_cache,
+            "perf": perf,
+            "a11y_violations": a11y_violations,
+            "a11y_details": a11y_details,
+            "pending_approvals": _pending_approvals,
+            "guardraged_enabled": True,
+            "ai_status": get_ai_status()
+        }
