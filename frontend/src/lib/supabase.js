@@ -1,16 +1,14 @@
-import { createClient } from '@supabase/supabase-js'
+// Local-only mode: Supabase and external auth are disabled.
+// All mission data, settings, and drill results are stored locally via the FastAPI backend
+// (reports.json) and browser localStorage.
 
-// VITE_ prefix for Vite; these MUST be set in .env or build will fail
-// Do NOT hardcode production keys - they will be exposed to all frontend users
-const url = import.meta.env.VITE_SUPABASE_URL
-const anon = import.meta.env.VITE_SUPABASE_ANON_KEY
+export const LOCAL_MODE = true
 
-// Validation: warn if not configured (but don't crash during build)
-if (!url || url.includes('your-project') || url === 'https://example.supabase.co') {
-  console.warn('[Supabase] URL not configured. Set VITE_SUPABASE_URL in your .env file')
+export const supabase = {
+  auth: {
+    getSession: async () => ({ data: { session: null }, error: null }),
+    onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+    signInWithOAuth: async () => ({ data: null, error: { message: 'Auth is disabled in local mode' } }),
+    signOut: async () => ({ error: null }),
+  },
 }
-if (!anon || anon.length < 50) {
-  console.warn('[Supabase] Anon key not configured. Set VITE_SUPABASE_ANON_KEY in your .env file')
-}
-
-export const supabase = createClient(url || '', anon || '')

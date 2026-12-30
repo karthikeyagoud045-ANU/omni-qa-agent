@@ -20,6 +20,9 @@ def _save_local(reports):
     LOCAL_FILE.write_text(json.dumps(reports, indent=2))
 
 def get_supabase():
+    # Local-only mode by default (set USE_SUPABASE=true to re-enable Supabase)
+    if os.getenv("USE_SUPABASE", "false").lower() != "true":
+        return None
     try:
         from supabase import create_client
         url = os.getenv("SUPABASE_URL","")
