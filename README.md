@@ -167,10 +167,31 @@ Engineered to the event's mandate: **Systems, not demos • Agents, not prompts 
 
 ---
 
+## 📡 API Endpoint Reference
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/health` | Health check |
+| `GET` | `/api/ai-status` | OpenRouter / Auto-pilot provider status |
+| `POST` | `/api/mission` | Start QA mission (SSRF-validated, 10/min rate limit) |
+| `GET` | `/api/stream/{mission_id}` | SSE stream of live agent reasoning & guardrail events |
+| `POST` | `/api/stop` / `/api/stop/{mission_id}` | Cancel a running mission |
+| `GET` | `/api/reports` | List all audit reports |
+| `GET` | `/api/report/{mission_id}` | Get report by mission ID |
+| `POST` | `/api/reports/{report_id}/dismiss` | Dismiss a report |
+| `GET` | `/api/screenshot/{fname}` | Retrieve evidence screenshot |
+| `GET` | `/api/approvals/{mission_id}` | List pending human approvals |
+| `POST` | `/api/approval` | Approve or reject a pending destructive action |
+
+See [docs/API.md](docs/API.md) for full request/response schemas and error codes.
+
+---
+
 ## 📚 Documentation
 
 - [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md) — Full project audit and security findings
-- [docs/SECURITY.md](docs/SECURITY.md) — Security policies and protections (pending)
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — System architecture (pending)
-- [docs/API.md](docs/API.md) — API documentation (pending)
-- [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md) — Step-by-step demo instructions (pending)
+- [docs/SECURITY.md](docs/SECURITY.md) — Security policies and protections
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — System architecture
+- [docs/API.md](docs/API.md) — API documentation
+- [docs/GUARDRAIL_DRILLS.md](docs/GUARDRAIL_DRILLS.md) — Guardrail drill scenarios and evidence criteria
+- [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md) — Step-by-step demo instructions
